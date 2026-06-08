@@ -1,0 +1,281 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Tasks — TaskFlow</title>
+  <link rel="stylesheet" href="/static/css/style.css"/>
+</head>
+<body>
+<nav class="nav" id="nav"></nav>
+
+<main class="page-main">
+<div class="container">
+  <div class="page-header">
+    <h1>Task Board</h1>
+    <p>Create, track, and manage your tasks.</p>
+  </div>
+
+  <div id="alert-box" style="margin-bottom:1rem;"></div>
+
+  <!-- Toolbar -->
+  <div class="toolbar">
+    <div class="toolbar-left">
+      <select id="status-filter" onchange="loadTasks(1)" style="width:auto;">
+        <option value="">All Statuses</option>
+        <option value="Pending">Pending</option>
+        <option value="In Progress">In Progress</option>
+        <option value="Completed">Completed</option>
+      </select>
+    </div>
+    <button class="btn btn-accent" onclick="openCreateModal()">+ New Task</button>
+  </div>
+
+  <!-- Task table -->
+  <div id="tasks-wrap">
+    <div style="text-align:center;padding:3rem;"><span class="spinner"></span></div>
+  </div>
+
+  <!-- Pagination -->
+  <div class="pagination" id="pagination"></div>
+</div>
+</main>
+
+<!-- ── Task Modal ──────────────────────────────────────────────────── -->
+<div class="modal-backdrop" id="task-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3 id="modal-title">New Task</h3>
+      <button class="modal-close" onclick="closeModal()">✕</button>
+    </div>
+    <div class="modal-body">
+      <div id="modal-alert"></div>
+      <div class="form-group">
+        <label for="t-title">Title *</label>
+        <input type="text" id="t-title" placeholder="What needs to be done?" maxlength="200"/>
+      </div>
+      <div class="form-group">
+        <label for="t-description">Description</label>
+        <textarea id="t-description" placeholder="Optional details…" rows="3"></textarea>
+      </div>
+      <div class="form-group">
+        <label for="t-status">Status</label>
+        <select id="t-status">
+          <option value="Pending">Pending</option>
+          <option value="In Progress">In Progress</option>
+          <option value="Completed">Completed</option>
+        </select>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeModal()">Cancel</button>
+      <button class="btn btn-primary" id="modal-save-btn" onclick="saveTask()">Save Task</button>
+    </div>
+  </div>
+</div>
+
+<!-- ── Confirm Delete Modal ────────────────────────────────────────── -->
+<div class="modal-backdrop" id="confirm-modal">
+  <div class="modal">
+    <div class="modal-header">
+      <h3>Delete Task</h3>
+      <button class="modal-close" onclick="closeConfirm()">✕</button>
+    </div>
+    <div class="modal-body">
+      <p style="font-size:0.9rem;">Are you sure you want to delete <strong id="confirm-task-title"></strong>? This action cannot be undone.</p>
+    </div>
+    <div class="modal-footer">
+      <button class="btn btn-ghost" onclick="closeConfirm()">Cancel</button>
+      <button class="btn btn-danger" id="confirm-del-btn" onclick="confirmDelete()">Delete</button>
+    </div>
+  </div>
+</div>
+
+<script src="/static/js/api.js"></script>
+<script>
+  if (!Auth.requireAuth()) throw new Error();
+  renderNav('tasks');
+
+  let currentPage = 1;
+  let editingTaskId = null;
+  let deletingTaskId = null;
+
+  // ── Load tasks ────────────────────────────────────────────────────────────
+  async function loadTasks(page = 1) {
+    currentPage = page;
+    const status = document.getElementById('status-filter').value;
+    const qs = `?page=${page}&per_page=10${status ? `&status=${encodeURIComponent(status)}` : ''}`;
+
+    const res = await API.get(`/tasks${qs}`);
+    if (!res || !res.ok) {
+      document.getElementById('tasks-wrap').innerHTML =
+        `<div class="alert alert-error">Failed to load tasks.</div>`;
+      return;
+    }
+
+    const { tasks, pagination } = res.data.data;
+    renderTable(tasks);
+    renderPagination(pagination);
+  }
+
+  function renderTable(tasks) {
+    const wrap = document.getElementById('tasks-wrap');
+    if (!tasks.length) {
+      wrap.innerHTML = `<div class="empty-state"><div class="icon">✅</div><p>No tasks here yet.<br/>Click <strong>+ New Task</strong> to create one.</p></div>`;
+      return;
+    }
+
+    wrap.innerHTML = `
+      <div class="table-wrap fade-in">
+        <table>
+          <thead><tr>
+            <th>#</th>
+            <th>Title</th>
+            <th>Description</th>
+            <th>Status</th>
+            ${Auth.isAdmin() ? '<th>Owner</th>' : ''}
+            <th>Created</th>
+            <th>Actions</th>
+          </tr></thead>
+          <tbody>
+            ${tasks.map(t => `
+              <tr>
+                <td class="text-muted">${t.id}</td>
+                <td><strong>${escapeHtml(t.title)}</strong></td>
+                <td class="text-muted" style="font-size:0.82rem;">
+                  <span class="truncate">${escapeHtml(t.description || '—')}</span>
+                </td>
+                <td>${statusBadge(t.status)}</td>
+                ${Auth.isAdmin() ? `<td>${escapeHtml(t.owner_username || '—')}</td>` : ''}
+                <td class="text-muted" style="font-size:0.78rem;">${formatDate(t.created_at)}</td>
+                <td>
+                  <div class="flex gap-1">
+                    <button class="btn btn-ghost btn-sm" onclick="openEditModal(${JSON.stringify(t).replace(/"/g,'&quot;')})">Edit</button>
+                    <button class="btn btn-danger btn-sm" onclick="openDeleteConfirm(${t.id},'${escapeHtml(t.title).replace(/'/g,"\\'")}')">Del</button>
+                  </div>
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function renderPagination(p) {
+    const el = document.getElementById('pagination');
+    if (p.pages <= 1) { el.innerHTML = ''; return; }
+
+    let html = `<button class="page-btn" onclick="loadTasks(${p.page-1})" ${!p.has_prev?'disabled':''}>‹ Prev</button>`;
+    for (let i = 1; i <= p.pages; i++) {
+      if (i === 1 || i === p.pages || Math.abs(i - p.page) <= 1) {
+        html += `<button class="page-btn ${i===p.page?'active':''}" onclick="loadTasks(${i})">${i}</button>`;
+      } else if (Math.abs(i - p.page) === 2) {
+        html += `<span style="padding:0 0.3rem;color:var(--muted);">…</span>`;
+      }
+    }
+    html += `<button class="page-btn" onclick="loadTasks(${p.page+1})" ${!p.has_next?'disabled':''}>Next ›</button>`;
+    el.innerHTML = html;
+  }
+
+  // ── Create / Edit modal ───────────────────────────────────────────────────
+  function openCreateModal() {
+    editingTaskId = null;
+    document.getElementById('modal-title').textContent = 'New Task';
+    document.getElementById('t-title').value = '';
+    document.getElementById('t-description').value = '';
+    document.getElementById('t-status').value = 'Pending';
+    clearAlert('modal-alert');
+    document.getElementById('task-modal').classList.add('open');
+  }
+
+  function openEditModal(task) {
+    editingTaskId = task.id;
+    document.getElementById('modal-title').textContent = 'Edit Task';
+    document.getElementById('t-title').value = task.title;
+    document.getElementById('t-description').value = task.description || '';
+    document.getElementById('t-status').value = task.status;
+    clearAlert('modal-alert');
+    document.getElementById('task-modal').classList.add('open');
+  }
+
+  function closeModal() {
+    document.getElementById('task-modal').classList.remove('open');
+  }
+
+  async function saveTask() {
+    const title       = document.getElementById('t-title').value.trim();
+    const description = document.getElementById('t-description').value.trim();
+    const status      = document.getElementById('t-status').value;
+    const btn         = document.getElementById('modal-save-btn');
+
+    clearAlert('modal-alert');
+
+    if (!title) {
+      showAlert('modal-alert', 'Title is required.', 'error'); return;
+    }
+
+    setLoading(btn, true);
+
+    let res;
+    if (editingTaskId) {
+      res = await API.put(`/tasks/${editingTaskId}`, { title, description, status });
+    } else {
+      res = await API.post('/tasks', { title, description, status });
+    }
+
+    setLoading(btn, false);
+    if (!res) return;
+
+    if (res.ok) {
+      closeModal();
+      showAlert('alert-box', editingTaskId ? 'Task updated!' : 'Task created!', 'success');
+      loadTasks(currentPage);
+      setTimeout(() => clearAlert('alert-box'), 3000);
+    } else {
+      const msg = (res.data?.errors || [res.data?.error?.message || 'Save failed.']).join(' ');
+      showAlert('modal-alert', msg, 'error');
+    }
+  }
+
+  // ── Delete ────────────────────────────────────────────────────────────────
+  function openDeleteConfirm(id, title) {
+    deletingTaskId = id;
+    document.getElementById('confirm-task-title').textContent = title;
+    document.getElementById('confirm-modal').classList.add('open');
+  }
+
+  function closeConfirm() {
+    document.getElementById('confirm-modal').classList.remove('open');
+  }
+
+  async function confirmDelete() {
+    const btn = document.getElementById('confirm-del-btn');
+    setLoading(btn, true);
+    const res = await API.del(`/tasks/${deletingTaskId}`);
+    setLoading(btn, false);
+
+    if (!res) return;
+
+    closeConfirm();
+    if (res.ok) {
+      showAlert('alert-box', 'Task deleted.', 'success');
+      loadTasks(currentPage);
+      setTimeout(() => clearAlert('alert-box'), 3000);
+    } else {
+      showAlert('alert-box', 'Failed to delete task.', 'error');
+    }
+  }
+
+  // Close modals on backdrop click
+  document.getElementById('task-modal').addEventListener('click', e => {
+    if (e.target === e.currentTarget) closeModal();
+  });
+  document.getElementById('confirm-modal').addEventListener('click', e => {
+    if (e.target === e.currentTarget) closeConfirm();
+  });
+
+  loadTasks();
+</script>
+</body>
+</html>

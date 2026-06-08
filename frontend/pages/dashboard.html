@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Dashboard — TaskFlow</title>
+  <link rel="stylesheet" href="/static/css/style.css"/>
+</head>
+<body>
+<nav class="nav" id="nav"></nav>
+
+<main class="page-main">
+<div class="container">
+  <div class="page-header">
+    <h1 id="welcome-msg">Welcome back</h1>
+    <p>Here's a snapshot of your workspace.</p>
+  </div>
+
+  <!-- Stats grid -->
+  <div class="stats-grid" id="stats-grid">
+    <div class="stat-card accent">
+      <div class="stat-label">Total Tasks</div>
+      <div class="stat-value" id="stat-total">—</div>
+    </div>
+    <div class="stat-card yellow">
+      <div class="stat-label">Pending</div>
+      <div class="stat-value" id="stat-pending">—</div>
+    </div>
+    <div class="stat-card blue">
+      <div class="stat-label">In Progress</div>
+      <div class="stat-value" id="stat-in-progress">—</div>
+    </div>
+    <div class="stat-card green">
+      <div class="stat-label">Completed</div>
+      <div class="stat-value" id="stat-completed">—</div>
+    </div>
+  </div>
+
+  <!-- Recent tasks -->
+  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem;">
+    <h2>Recent Tasks</h2>
+    <a href="/pages/tasks.html" class="btn btn-ghost btn-sm">View All →</a>
+  </div>
+
+  <div id="recent-tasks-wrap">
+    <div style="text-align:center;padding:2rem;"><span class="spinner"></span></div>
+  </div>
+
+  <!-- Admin panel shortcut (admin only) -->
+  <div id="admin-shortcut" class="hidden" style="margin-top:2rem;">
+    <div class="card" style="border-left:4px solid var(--accent);">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:1rem;">
+        <div>
+          <h3>Admin Console</h3>
+          <p style="font-size:0.82rem;color:var(--muted);margin-top:0.25rem;">
+            Manage all users, view all tasks, and access platform statistics.
+          </p>
+        </div>
+        <a href="/pages/admin.html" class="btn btn-accent">Open Admin →</a>
+      </div>
+    </div>
+  </div>
+</div>
+</main>
+
+<script src="/static/js/api.js"></script>
+<script>
+  if (!Auth.requireAuth()) throw new Error('Not authenticated');
+
+  const user = Auth.getUser();
+  renderNav('dashboard');
+  document.getElementById('welcome-msg').textContent = `Welcome back, ${user.username}!`;
+
+  if (Auth.isAdmin()) {
+    document.getElementById('admin-shortcut').classList.remove('hidden');
+  }
+
+  async function loadDashboard() {
+    // Load tasks for stats and recent list
+    const res = await API.get('/tasks?per_page=5');
+    if (!res || !res.ok) return;
+
+    const { tasks, pagination } = res.data.data;
+
+    // Count by status from full set (ask for all)
+    const allRes = await API.get('/tasks?per_page=100');
+    if (allRes && allRes.ok) {
+      const all = allRes.data.data.tasks;
+      const total    = allRes.data.data.pagination.total;
+      const pending  = all.filter(t => t.status === 'Pending').length;
+      const progress = all.filter(t => t.status === 'In Progress').length;
+      const done     = all.filter(t => t.status === 'Completed').length;
+
+      document.getElementById('stat-total').textContent     = total;
+      document.getElementById('stat-pending').textContent   = pending;
+      document.getElementById('stat-in-progress').textContent = progress;
+      document.getElementById('stat-completed').textContent = done;
+    }
+
+    renderRecentTasks(tasks);
+  }
+
+  function renderRecentTasks(tasks) {
+    const wrap = document.getElementById('recent-tasks-wrap');
+    if (!tasks.length) {
+      wrap.innerHTML = `<div class="empty-state"><div class="icon">📋</div><p>No tasks yet.<br/><a href="/pages/tasks.html" style="color:var(--accent2)">Create your first task →</a></p></div>`;
+      return;
+    }
+    wrap.innerHTML = `
+      <div class="table-wrap">
+        <table>
+          <thead><tr>
+            <th>#</th><th>Title</th><th>Status</th>
+            ${Auth.isAdmin() ? '<th>Owner</th>' : ''}
+            <th>Created</th><th>Action</th>
+          </tr></thead>
+          <tbody>
+            ${tasks.map(t => `
+              <tr>
+                <td class="text-muted">${t.id}</td>
+                <td><span class="truncate">${escapeHtml(t.title)}</span></td>
+                <td>${statusBadge(t.status)}</td>
+                ${Auth.isAdmin() ? `<td>${escapeHtml(t.owner_username || '—')}</td>` : ''}
+                <td class="text-muted" style="font-size:0.78rem;">${formatDate(t.created_at)}</td>
+                <td><a href="/pages/tasks.html" class="btn btn-ghost btn-sm">Edit</a></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  loadDashboard();
+</script>
+</body>
+</html>

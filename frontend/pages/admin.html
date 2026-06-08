@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>Admin — TaskFlow</title>
+  <link rel="stylesheet" href="/static/css/style.css"/>
+</head>
+<body>
+<nav class="nav" id="nav"></nav>
+
+<main class="page-main">
+<div class="container">
+  <div class="page-header">
+    <h1>Admin Console</h1>
+    <p>Platform overview, user management, and statistics.</p>
+  </div>
+
+  <div id="alert-box" style="margin-bottom:1rem;"></div>
+
+  <!-- Platform stats -->
+  <div class="stats-grid" id="stats-grid">
+    <div class="stat-card accent">
+      <div class="stat-label">Total Users</div>
+      <div class="stat-value" id="s-users">—</div>
+    </div>
+    <div class="stat-card blue">
+      <div class="stat-label">Total Tasks</div>
+      <div class="stat-value" id="s-tasks">—</div>
+    </div>
+    <div class="stat-card yellow">
+      <div class="stat-label">Pending</div>
+      <div class="stat-value" id="s-pending">—</div>
+    </div>
+    <div class="stat-card green">
+      <div class="stat-label">Completed</div>
+      <div class="stat-value" id="s-completed">—</div>
+    </div>
+  </div>
+
+  <h2 style="margin-bottom:1rem;">All Users</h2>
+
+  <div id="users-wrap">
+    <div style="text-align:center;padding:3rem;"><span class="spinner"></span></div>
+  </div>
+
+  <div class="pagination" id="pagination"></div>
+</div>
+</main>
+
+<script src="/static/js/api.js"></script>
+<script>
+  if (!Auth.requireAuth()) throw new Error();
+  if (!Auth.isAdmin()) {
+    alert('Admin access required.');
+    window.location.href = '/pages/dashboard.html';
+    throw new Error();
+  }
+  renderNav('admin');
+
+  let currentPage = 1;
+
+  async function loadStats() {
+    const res = await API.get('/admin/stats');
+    if (!res || !res.ok) return;
+    const d = res.data.data;
+    document.getElementById('s-users').textContent    = d.users.total;
+    document.getElementById('s-tasks').textContent    = d.tasks.total;
+    document.getElementById('s-pending').textContent  = d.tasks.pending;
+    document.getElementById('s-completed').textContent= d.tasks.completed;
+  }
+
+  async function loadUsers(page = 1) {
+    currentPage = page;
+    const res = await API.get(`/admin/users?page=${page}&per_page=10`);
+    if (!res || !res.ok) {
+      document.getElementById('users-wrap').innerHTML =
+        `<div class="alert alert-error">Failed to load users.</div>`;
+      return;
+    }
+    const { users, pagination } = res.data.data;
+    renderUsers(users);
+    renderPagination(pagination);
+  }
+
+  function renderUsers(users) {
+    const wrap = document.getElementById('users-wrap');
+    if (!users.length) {
+      wrap.innerHTML = `<div class="empty-state"><div class="icon">👤</div><p>No users found.</p></div>`;
+      return;
+    }
+
+    const me = Auth.getUser();
+    wrap.innerHTML = `
+      <div class="table-wrap fade-in">
+        <table>
+          <thead><tr>
+            <th>#</th><th>Username</th><th>Email</th><th>Role</th>
+            <th>Status</th><th>Joined</th><th>Actions</th>
+          </tr></thead>
+          <tbody>
+            ${users.map(u => `
+              <tr>
+                <td class="text-muted">${u.id}</td>
+                <td><strong>${escapeHtml(u.username)}</strong></td>
+                <td class="text-muted" style="font-size:0.82rem;">${escapeHtml(u.email)}</td>
+                <td>${roleBadge(u.role)}</td>
+                <td>
+                  <span class="badge ${u.is_active ? 'badge-completed' : 'badge-pending'}">
+                    ${u.is_active ? 'Active' : 'Inactive'}
+                  </span>
+                </td>
+                <td class="text-muted" style="font-size:0.78rem;">${formatDate(u.created_at)}</td>
+                <td>
+                  ${u.id !== me.id ? `
+                    <button class="btn btn-sm ${u.is_active ? 'btn-danger' : 'btn-success'}"
+                      onclick="toggleUser(${u.id})">
+                      ${u.is_active ? 'Deactivate' : 'Activate'}
+                    </button>` : `<span class="text-muted" style="font-size:0.78rem;">You</span>`}
+                </td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>
+      </div>
+    `;
+  }
+
+  function renderPagination(p) {
+    const el = document.getElementById('pagination');
+    if (p.pages <= 1) { el.innerHTML = ''; return; }
+    let html = `<button class="page-btn" onclick="loadUsers(${p.page-1})" ${p.page===1?'disabled':''}>‹ Prev</button>`;
+    for (let i = 1; i <= p.pages; i++) {
+      html += `<button class="page-btn ${i===p.page?'active':''}" onclick="loadUsers(${i})">${i}</button>`;
+    }
+    html += `<button class="page-btn" onclick="loadUsers(${p.page+1})" ${p.page===p.pages?'disabled':''}>Next ›</button>`;
+    el.innerHTML = html;
+  }
+
+  async function toggleUser(userId) {
+    const res = await API.post(`/admin/users/${userId}/toggle`, {});
+    if (!res) return;
+    if (res.ok) {
+      showAlert('alert-box', res.data.message, 'success');
+      loadUsers(currentPage);
+      setTimeout(() => clearAlert('alert-box'), 3000);
+    } else {
+      showAlert('alert-box', res.data?.errors?.[0] || 'Action failed.', 'error');
+    }
+  }
+
+  loadStats();
+  loadUsers();
+</script>
+</body>
+</html>
